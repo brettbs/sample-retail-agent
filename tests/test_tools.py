@@ -388,6 +388,21 @@ def test_execute_high_stakes_direct_token_and_server_approve_reject_helpers(
     pending = list_pending_approvals(status="pending", db_path=seeded_db)
     assert any(row["approval_token"] == token_approve for row in pending)
 
+    # Passing a still-pending token with human_approved=True MUST NOT execute or mutate SQLite
+    pending_bypass = execute_approved_retail_action(
+        action_type="refund",
+        target_id="NS-ORD-5003",
+        amount=215.0,
+        reason="Seam leak",
+        approval_token=token_approve,
+        human_approved=True,
+        db_path=seeded_db,
+    )
+    assert pending_bypass["status"] == "pending_approval"
+    assert pending_bypass["approval_token"] == token_approve
+    order_check = lookup_order_and_customer(order_id="NS-ORD-5003", db_path=seeded_db)
+    assert order_check["orders"][0]["status"] == "return_requested"
+
     # Server/UI helper approves & executes cleanly
     approved_exec = approve_pending_action(
         token_approve,

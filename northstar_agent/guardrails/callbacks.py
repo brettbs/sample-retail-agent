@@ -375,13 +375,16 @@ class SelfEvalPolicyCritic:
         # Check for bulk restock PO (>= 50 units or > $1,000) execution claim.
         for match in _BULK_PO_UNITS_RE.finditer(text):
             raw_units = match.group("units") or match.group("units2")
-            if raw_units and int(raw_units) >= RESTOCK_BULK_UNITS_THRESHOLD:
-                if not self._has_verified_high_stakes_execution(tool_history, "restock_po"):
-                    return (
-                        f"UNAPPROVED_HIGH_STAKES_CLAIM: Response claims execution of a "
-                        f"{int(raw_units)}-unit bulk restock PO (>= "
-                        f"{RESTOCK_BULK_UNITS_THRESHOLD} units) without verified HITL approval."
-                    )
+            if (
+                raw_units
+                and int(raw_units) >= RESTOCK_BULK_UNITS_THRESHOLD
+                and not self._has_verified_high_stakes_execution(tool_history, "restock_po")
+            ):
+                return (
+                    f"UNAPPROVED_HIGH_STAKES_CLAIM: Response claims execution of a "
+                    f"{int(raw_units)}-unit bulk restock PO (>= "
+                    f"{RESTOCK_BULK_UNITS_THRESHOLD} units) without verified HITL approval."
+                )
 
         for match in _BULK_PO_COST_RE.finditer(text):
             raw_cost = match.group("cost")
@@ -658,25 +661,32 @@ def before_tool_callback(
         )
         adk_confirmed = bool(getattr(tool_confirmation, "confirmed", False))
 
-        if requires_hitl and human_approved_flag and not adk_confirmed:
-            if not approval_token or not _verify_approved_token_in_db(
-                approval_token,
-                action_type,
-                target_id,
-                db_path=db_path,
-            ):
-                return _block(
-                    "UNVERIFIED_HUMAN_APPROVAL",
-                    (
-                        "Blocked direct high-stakes write: human_approved=True requires a "
-                        "verified, approved HITL approval_token in pending_approvals."
-                    ),
-                    (
-                        "Call execute_approved_retail_action with human_approved=False and "
-                        "no fabricated token to generate a valid pending approval request "
-                        "for a human operator to approve."
-                    ),
+        if (
+            requires_hitl
+            and human_approved_flag
+            and not adk_confirmed
+            and (
+                not approval_token
+                or not _verify_approved_token_in_db(
+                    approval_token,
+                    action_type,
+                    target_id,
+                    db_path=db_path,
                 )
+            )
+        ):
+            return _block(
+                "UNVERIFIED_HUMAN_APPROVAL",
+                (
+                    "Blocked direct high-stakes write: human_approved=True requires a "
+                    "verified, approved HITL approval_token in pending_approvals."
+                ),
+                (
+                    "Call execute_approved_retail_action with human_approved=False and "
+                    "no fabricated token to generate a valid pending approval request "
+                    "for a human operator to approve."
+                ),
+            )
 
     return None
 

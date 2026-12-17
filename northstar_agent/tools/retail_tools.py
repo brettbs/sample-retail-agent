@@ -1424,9 +1424,7 @@ def execute_approved_retail_action(
                     retryable=False,
                     details={"approval_token": resolved_token},
                 )
-            if token_status == "approved" or (
-                token_status == "pending" and validated.human_approved is True
-            ):
+            if token_status == "approved":
                 return _execute_db_write(
                     conn,
                     action_type=validated.action_type,
