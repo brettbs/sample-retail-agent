@@ -33,21 +33,13 @@ a2ui = [
 dev = [
     "pytest>=8.2.0",
     "pytest-asyncio>=0.23.0",
-    "ruff>=0.4.0",
+    "flake8>=7.0.0",
     "httpx>=0.27.0",
 ]
 
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["northstar_agent*"]
-
-[tool.ruff]
-target-version = "py39"
-line-length = 100
-
-[tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM"]
-ignore = ["UP007", "UP006", "UP035"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
