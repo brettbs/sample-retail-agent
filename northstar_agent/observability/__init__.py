@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from northstar_agent.observability.logging import (
+    build_json_formatter,
     configure_logging,
     get_logger,
     log_tool_intent,
@@ -31,6 +32,7 @@ __all__ = [
     "CloudDlpRedactor",
     "EMAIL_REDACTED",
     "PHONE_REDACTED",
+    "build_json_formatter",
     "clear_exported_spans",
     "configure_logging",
     "configure_tracing",

@@ -14,6 +14,7 @@ from typing import Any, Dict, List
 import pytest
 
 from northstar_agent.observability.logging import (
+    build_json_formatter,
     configure_logging,
     get_logger,
     log_tool_intent,
@@ -202,7 +203,7 @@ def test_structured_json_logging_intent_and_outcome_zero_pii_leak() -> None:
 
     audit_logger = logging.getLogger("northstar_agent.tool_audit")
     handler = logging.StreamHandler(stream)
-    handler.setFormatter(logging.Formatter("%(message)s"))
+    handler.setFormatter(build_json_formatter())
     audit_logger.addHandler(handler)
     audit_logger.setLevel(logging.INFO)
 
@@ -276,6 +277,41 @@ def test_structured_json_logging_intent_and_outcome_zero_pii_leak() -> None:
     assert generic_logger is not None
 
 
+def test_stdlib_logging_emits_pii_redacted_json() -> None:
+    stream = io.StringIO()
+    root_logger = logging.getLogger()
+    handler = logging.StreamHandler(stream)
+    root_logger.addHandler(handler)
+    try:
+        configure_logging(level="INFO")
+        stdlib_logger = logging.getLogger("northstar_agent.data.seed_db")
+        stdlib_logger.info(
+            "Loaded order NS-ORD-5001 for %s phone %s addr %s card %s",
+            "maya.lin@example.com",
+            "206-555-0142",
+            "742 Evergreen Way, Seattle, WA 98101",
+            "4111-1111-1111-4242",
+        )
+    finally:
+        root_logger.removeHandler(handler)
+
+    lines = [line for line in stream.getvalue().splitlines() if line.strip()]
+    assert len(lines) == 1
+    parsed = json.loads(lines[0])
+    assert parsed["logger"] == "northstar_agent.data.seed_db"
+    assert parsed["level"] == "info"
+    assert "timestamp" in parsed
+    assert "NS-ORD-5001" in parsed["event"]
+    assert EMAIL_REDACTED in parsed["event"]
+    assert PHONE_REDACTED in parsed["event"]
+    assert ADDRESS_REDACTED in parsed["event"]
+    assert CARD_REDACTED in parsed["event"]
+    assert "maya.lin@example.com" not in lines[0]
+    assert "206-555-0142" not in lines[0]
+    assert "742 Evergreen Way" not in lines[0]
+    assert "4111-1111-1111-4242" not in lines[0]
+
+
 def test_distributed_tracing_nested_spans_coordinator_subagent_tool() -> None:
     provider = configure_tracing(service_name="northstar-retail-agent", in_memory=True)
     clear_exported_spans()
@@ -286,10 +322,11 @@ def test_distributed_tracing_nested_spans_coordinator_subagent_tool() -> None:
     with tracer.start_as_current_span("coordinator") as coord_span:
         coord_trace_id = get_current_trace_id()
         assert len(coord_trace_id) == 32
-        with tracer.start_as_current_span("sub_agent.lookup") as sub_span:
-            with tracer.start_as_current_span("tool.lookup_order_and_customer") as tool_span:
-                tool_span.set_attribute("tool.name", "lookup_order_and_customer")
-                assert get_current_trace_id() == coord_trace_id
+        sub_ctx = tracer.start_as_current_span("sub_agent.lookup")
+        tool_ctx = tracer.start_as_current_span("tool.lookup_order_and_customer")
+        with sub_ctx as sub_span, tool_ctx as tool_span:
+            tool_span.set_attribute("tool.name", "lookup_order_and_customer")
+            assert get_current_trace_id() == coord_trace_id
 
     spans = get_exported_spans()
     assert len(spans) == 3

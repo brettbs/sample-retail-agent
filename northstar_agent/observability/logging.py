@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import sys
 from datetime import datetime, timezone
-from typing import Any, Dict, MutableMapping
+from typing import Any, Dict, List, MutableMapping
 
 import structlog
 
@@ -28,8 +28,36 @@ def _pii_scrub_processor(
     return redact_payload(dict(event_dict))
 
 
+def _shared_processors() -> List[Any]:
+    """Return processors shared between ``structlog`` and stdlib log records."""
+    return [
+        structlog.contextvars.merge_contextvars,
+        structlog.stdlib.add_logger_name,
+        structlog.stdlib.add_log_level,
+        structlog.processors.TimeStamper(fmt="iso", utc=True),
+        _pii_scrub_processor,
+        structlog.processors.StackInfoRenderer(),
+        structlog.processors.format_exc_info,
+    ]
+
+
+def build_json_formatter() -> structlog.stdlib.ProcessorFormatter:
+    """Build a ``ProcessorFormatter`` rendering both structlog and stdlib logs as JSON."""
+    return structlog.stdlib.ProcessorFormatter(
+        foreign_pre_chain=_shared_processors(),
+        processors=[
+            structlog.stdlib.ProcessorFormatter.remove_processors_meta,
+            structlog.processors.JSONRenderer(),
+        ],
+    )
+
+
 def configure_logging(level: str = "INFO") -> None:
     """Configure ``structlog`` and stdlib logging to emit structured JSON logs.
+
+    Attaches ``structlog.stdlib.ProcessorFormatter`` to root logger handlers so
+    both ``structlog`` loggers and stdlib ``logging.getLogger(__name__)`` calls
+    produce valid PII-redacted JSON lines.
 
     Args:
         level: Standard Python log level name (e.g. ``"INFO"``, ``"DEBUG"``).
@@ -37,24 +65,23 @@ def configure_logging(level: str = "INFO") -> None:
     global _CONFIGURED
 
     numeric_level = getattr(logging, level.upper(), logging.INFO)
+    formatter = build_json_formatter()
+
     root_logger = logging.getLogger()
     root_logger.setLevel(numeric_level)
 
     if not root_logger.handlers:
         handler = logging.StreamHandler(sys.stdout)
-        handler.setFormatter(logging.Formatter("%(message)s"))
+        handler.setFormatter(formatter)
         root_logger.addHandler(handler)
+    else:
+        for handler in root_logger.handlers:
+            handler.setFormatter(formatter)
 
     structlog.configure(
         processors=[
-            structlog.contextvars.merge_contextvars,
-            structlog.stdlib.add_logger_name,
-            structlog.stdlib.add_log_level,
-            structlog.processors.TimeStamper(fmt="iso", utc=True),
-            _pii_scrub_processor,
-            structlog.processors.StackInfoRenderer(),
-            structlog.processors.format_exc_info,
-            structlog.processors.JSONRenderer(),
+            *_shared_processors(),
+            structlog.stdlib.ProcessorFormatter.wrap_for_formatter,
         ],
         wrapper_class=structlog.stdlib.BoundLogger,
         logger_factory=structlog.stdlib.LoggerFactory(),
