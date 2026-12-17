@@ -1,0 +1,124 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python-lint-and-test:
+    name: Python Lint, Unit Tests & Offline Evals
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install package and dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Lint with Ruff
+        run: ruff check .
+
+      - name: Verify zero print() calls in northstar_agent and zero leaked secrets
+        run: |
+          python - <<'PY'
+          import ast
+          import pathlib
+          import re
+          import subprocess
+          import sys
+
+          # 1. Enforce structured logging: zero print() calls in northstar_agent/
+          print_violations = []
+          for path in sorted(pathlib.Path("northstar_agent").rglob("*.py")):
+              tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+              for node in ast.walk(tree):
+                  if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "print":
+                      print_violations.append(f"{path}:{node.lineno}")
+
+          if print_violations:
+              sys.stderr.write("Forbidden print() calls found in northstar_agent/:\n")
+              for violation in print_violations:
+                  sys.stderr.write(f"  - {violation}\n")
+              sys.exit(1)
+
+          # 2. Enforce zero tracked .env or SQLite DB files
+          tracked_sensitive = subprocess.check_output(
+              ["git", "ls-files", ".env", "*.db", "*.sqlite", "*.sqlite3"],
+              text=True,
+          ).strip()
+          if tracked_sensitive:
+              sys.stderr.write(f"Forbidden tracked secret/database files:\n{tracked_sensitive}\n")
+              sys.exit(1)
+
+          # 3. Scan tracked text files for leaked API keys / private key headers
+          secret_patterns = [
+              ("Google API Key", re.compile("AIza" + r"[0-9A-Za-z_-]{35}")),
+              ("Private Key Block", re.compile("-----BEGIN " + r"(?:RSA |EC |OPENSSH )?PRIVATE KEY-----")),
+              ("GitHub Token", re.compile("ghp_" + r"[0-9A-Za-z]{36}")),
+              ("AWS Access Key", re.compile("AKIA" + r"[0-9A-Z]{16}")),
+          ]
+          tracked_files = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          secret_hits = []
+          for rel_path in tracked_files:
+              file_path = pathlib.Path(rel_path)
+              if not file_path.is_file():
+                  continue
+              try:
+                  content = file_path.read_text(encoding="utf-8")
+              except UnicodeDecodeError:
+                  continue
+              for label, pattern in secret_patterns:
+                  if pattern.search(content):
+                      secret_hits.append(f"{rel_path}: potential {label}")
+
+          if secret_hits:
+              sys.stderr.write("Potential leaked secrets detected:\n")
+              for hit in secret_hits:
+                  sys.stderr.write(f"  - {hit}\n")
+              sys.exit(1)
+
+          sys.stdout.write("Passed: zero print() calls in northstar_agent/ and zero leaked secrets.\n")
+          PY
+
+      - name: Seed synthetic SQLite database
+        run: python -m northstar_agent.data.seed_db
+
+      - name: Run unit tests
+        run: pytest tests/ -v
+
+      - name: Run deterministic offline evals
+        run: pytest evals/ -v -m "not live_llm"
+
+  terraform-validate:
+    name: Terraform Format & Validate
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Check Terraform formatting
+        run: terraform -chdir=infra fmt -check -recursive
+
+      - name: Initialize Terraform without backend
+        run: terraform -chdir=infra init -backend=false
+
+      - name: Validate Terraform configuration
+        run: terraform -chdir=infra validate
