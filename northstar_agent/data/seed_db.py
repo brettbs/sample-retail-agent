@@ -109,7 +109,7 @@ def seed_database(
     target_path = get_db_path(db_path)
     target_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with SEED_FILE_PATH.open("r", encoding="utf-8") as fh:
+    with SEED_FILE_PATH.open(encoding="utf-8") as fh:
         seed_payload = json.load(fh)
 
     now_iso = datetime.now(timezone.utc).isoformat()

@@ -32,7 +32,6 @@ locals {
   ])
 
   agent_project_roles = toset([
-    "roles/secretmanager.secretAccessor",
     "roles/aiplatform.user",
     "roles/cloudtrace.agent",
     "roles/logging.logWriter",
