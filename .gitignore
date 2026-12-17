@@ -2,8 +2,16 @@
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*credentials*.json
+*service-account*.json
+application_default_credentials.json
 
 # Local SQLite databases
+*.db
+*.db-shm
+*.db-wal
 data/*.db
 data/*.db-shm
 data/*.db-wal
@@ -24,7 +32,7 @@ dist/
 htmlcov/
 .coverage
 
-# Frontend (Wave 5)
+# Frontend
 web/node_modules/
 web/dist/
 
@@ -35,6 +43,7 @@ infra/*.tfstate
 infra/*.tfstate.*
 infra/*.tfvars
 
-# OS / Editor / Local handoff spec
+# OS / Editors
 .DS_Store
-SPEC.md
+.vscode/
+.idea/
