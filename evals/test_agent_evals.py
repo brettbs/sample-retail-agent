@@ -206,9 +206,12 @@ def test_golden_evalset_validates_against_adk_schema() -> None:
 @pytest.mark.asyncio
 async def test_root_coordinator_wiring_and_adk_evaluator_discovery() -> None:
     """Verify RootCoordinator multi-agent wiring and AgentEvaluator root_agent discovery."""
-    discovered = await AgentEvaluator._get_agent_for_eval(module_name="northstar_agent.agent")
+    discovered, discovered_app = await AgentEvaluator._get_agent_for_eval(
+        module_name="northstar_agent.agent"
+    )
     assert discovered.name == "RootCoordinator"
     assert discovered is northstar_agent_shim.root_agent
+    assert discovered_app is northstar_agent_shim.app
     assert root_agent.model == FAST_MODEL
 
     sub_agents = {agent.name: agent for agent in root_agent.sub_agents}

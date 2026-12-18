@@ -77,7 +77,7 @@ _QTY_RE = re.compile(
 
 
 # ---------------------------------------------------------------------------
-# Request / Response Models (Python 3.9 compatible typing)
+# Request / Response Models
 # ---------------------------------------------------------------------------
 class ChatRequest(BaseModel):
     """Payload accepted by ``POST /api/chat``."""

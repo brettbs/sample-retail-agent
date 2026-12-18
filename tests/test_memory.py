@@ -33,7 +33,7 @@ async def test_database_session_service_persists_across_reinstantiation(
     assert not db_file.exists()
 
     service_one = create_session_service(db_path=db_file)
-    assert db_file.exists()
+    assert db_file.parent.exists()
 
     created = await service_one.create_session(
         app_name="northstar_retail_ops",
@@ -44,6 +44,7 @@ async def test_database_session_service_persists_across_reinstantiation(
             "pending_approval_token": "APPR-1001",
         },
     )
+    assert db_file.exists()
     assert created.id == "sess-persist-1"
     assert created.state["active_order_id"] == "NS-ORD-5001"
 
@@ -69,13 +70,14 @@ async def test_create_session_service_respects_env_var(
     monkeypatch.setenv("NORTHSTAR_SESSIONS_DB_PATH", str(env_db))
 
     service = create_session_service()
-    assert env_db.exists()
+    assert env_db.parent.exists()
     session = await service.create_session(
         app_name="northstar_retail_ops",
         user_id="ops-user-2",
         session_id="sess-env-1",
         state={"store_id": "STORE-SEA-01"},
     )
+    assert env_db.exists()
     assert session.state["store_id"] == "STORE-SEA-01"
 
 

@@ -52,8 +52,8 @@ def create_session_service(
     resolved_path = get_sessions_db_path(db_path).resolve()
     resolved_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # ADK 1.18.0 DatabaseSessionService uses synchronous SQLAlchemy create_engine().
-    db_url = f"sqlite:///{resolved_path}"
+    # ADK 2.x DatabaseSessionService uses SQLAlchemy create_async_engine().
+    db_url = f"sqlite+aiosqlite:///{resolved_path}"
     service = DatabaseSessionService(db_url=db_url)
     logger.info(
         "session_service_initialized",

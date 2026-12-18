@@ -60,25 +60,23 @@ flowchart TD
 
 ## Local Quickstart
 
-### 1. Create a Virtual Environment & Install Dependencies
+### 1. Install Dependencies with `uv`
 
-Requires Python **3.9+** (tested on Python 3.9 locally and Python 3.11 in CI).
+Requires Python **3.11+** (pinned to **3.13** via `.python-version` locally and in CI) and [`uv`](https://docs.astral.sh/uv/).
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install --upgrade pip
-pip install -e ".[dev]"
+# Create .venv and install locked project + dev dependencies
+uv sync
 ```
 
 Optional extras:
 
 ```bash
 # Google Cloud Secret Manager, Cloud DLP, and Cloud Trace exporters
-pip install -e ".[gcp]"
+uv sync --extra gcp
 
 # Optional A2UI ADK toolset integration
-pip install -e ".[a2ui]"
+uv sync --extra a2ui
 ```
 
 ### 2. Configure Environment Variables
@@ -92,7 +90,7 @@ cp .env.example .env
 ### 3. Seed the Synthetic SQLite Database
 
 ```bash
-python -m northstar_agent.data.seed_db
+uv run python -m northstar_agent.data.seed_db
 ```
 
 This idempotently creates `data/northstar.db` with 5 tables: `skus`, `orders`, `pending_approvals`, `action_audit_log`, and `memory_facts`.
@@ -100,7 +98,7 @@ This idempotently creates `data/northstar.db` with 5 tables: `skus`, `orders`, `
 ### 4. Start the Local FastAPI Server
 
 ```bash
-uvicorn northstar_agent.server:app --reload --port 8000
+uv run uvicorn northstar_agent.server:app --reload --port 8000
 ```
 
 Verify health and run an end-to-end HITL smoke flow:
@@ -133,14 +131,14 @@ curl -s -X POST http://127.0.0.1:8000/api/approvals/HITL-REPLACE_TOKEN/approve \
 
 ```bash
 # Run all unit tests and deterministic offline evaluations (zero API key required)
-pytest tests/ evals/ -v -m "not live_llm"
+uv run pytest tests/ evals/ -v -m "not live_llm"
 
 # Run full eval suite (live ADK AgentEvaluator test automatically runs if GOOGLE_API_KEY is set,
 # or skips cleanly when unset/placeholder)
-pytest tests/ evals/ -v
+uv run pytest tests/ evals/ -v
 
 # Run only the live ADK AgentEvaluator golden dataset against Gemini (requires GOOGLE_API_KEY)
-pytest evals/ -v -m live_llm
+uv run pytest evals/ -v -m live_llm
 ```
 
 ---
@@ -183,7 +181,7 @@ Every architectural and operational quality criterion maps directly to verified 
 | 14 | **4. Observability & Tracing** | Intent vs. Outcome Capture | [`log_tool_intent`](northstar_agent/observability/logging.py#L100-L143) invoked in [`before_tool_callback`](northstar_agent/guardrails/callbacks.py#L560-L566) and [`log_tool_outcome`](northstar_agent/observability/logging.py#L146-L198) invoked with latency in [`after_tool_callback`](northstar_agent/guardrails/callbacks.py#L751-L759). |
 | 15 | **4. Observability & Tracing** | Distributed Tracing | OpenTelemetry `TracerProvider` in [`configure_tracing`](northstar_agent/observability/tracing.py#L33-L108) (InMemory, Console, OTLP HTTP, and optional Cloud Trace) producing nested spans across [`coordinator.turn` / `coordinator.adk_runner`](northstar_agent/agents/coordinator.py#L224-L273) and [`tool.<name>`](northstar_agent/guardrails/callbacks.py#L536-L543). |
 | 16 | **4. Observability & Tracing** | PII Redaction | Multi-pattern redactor [`redact_text`](northstar_agent/observability/pii.py#L124-L141), recursive [`redact_payload`](northstar_agent/observability/pii.py#L144-L182), and optional [`CloudDlpRedactor`](northstar_agent/observability/pii.py#L185-L314) applied across logs, tool card scrubbing, `SelfEvalPolicyCritic`, and `AsyncMemoryConsolidator`. |
-| 17 | **5. Infrastructure & CI/CD** | Automated Evaluation Suites | ADK `EvalSet`-validated [`golden_dataset.evalset.json`](evals/golden_dataset.evalset.json#L1-L248), offline regression + live ADK `AgentEvaluator` harness in [`test_agent_evals.py`](evals/test_agent_evals.py#L183-L558), and automated GitHub Actions CI in [`ci.yml`](.github/workflows/ci.yml#L13-L124). |
+| 17 | **5. Infrastructure & CI/CD** | Automated Evaluation Suites | ADK `EvalSet`-validated [`golden_dataset.evalset.json`](evals/golden_dataset.evalset.json#L1-L248), offline regression + live ADK `AgentEvaluator` harness in [`test_agent_evals.py`](evals/test_agent_evals.py#L183-L561), and automated GitHub Actions CI in [`ci.yml`](.github/workflows/ci.yml#L13-L124). |
 | 18 | **5. Infrastructure & CI/CD** | Infrastructure as Code | Terraform definitions for Cloud Run v2, Secret Manager, Artifact Registry, least-privilege IAM, and Agent Engine staging bucket in [`infra/main.tf`](infra/main.tf#L1-L250), [`infra/variables.tf`](infra/variables.tf#L1-L72), and [`infra/outputs.tf`](infra/outputs.tf#L1-L24), validated in [`ci.yml`](.github/workflows/ci.yml#L106-L124) + Agent Engine deploy commands below. |
 | 19 | **5. Infrastructure & CI/CD** | Secure Secret Management | [`SecretManagerLoader`](northstar_agent/config/secrets.py#L34-L174) fetches secrets from Google Cloud Secret Manager when `GCP_PROJECT_ID` is set and falls back to local `.env` without hardcoding keys; Terraform mounts `GOOGLE_API_KEY` via `secret_key_ref` in [`infra/main.tf`](infra/main.tf#L97-L183). |
 

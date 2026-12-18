@@ -172,7 +172,7 @@ async def test_create_runner_and_run_agent_turn_with_tracing_and_async_memory(
         adk_app=adk_app,
     )
     assert isinstance(session_service, DatabaseSessionService)
-    assert session_db.exists()
+    assert session_db.parent.exists()
     assert runner.app_name == DEFAULT_APP_NAME
 
     # Deterministic stub runner emitting an ADK-shaped event stream (no live API call).
@@ -246,6 +246,7 @@ async def test_create_runner_and_run_agent_turn_with_tracing_and_async_memory(
     assert turn_result["events_count"] == 2
 
     # Session persisted in DatabaseSessionService
+    assert session_db.exists()
     persisted_session = await session_service.get_session(
         app_name=DEFAULT_APP_NAME,
         user_id="ops-user-9",
