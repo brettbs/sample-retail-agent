@@ -204,6 +204,20 @@ def get_google_api_key(*, required: bool = False) -> Optional[str]:
     )
 
 
+def is_vertex_ai_configured() -> bool:
+    """Return True when Vertex AI ADC mode is enabled via standard Google GenAI env vars."""
+    use_vertex = os.getenv("GOOGLE_GENAI_USE_VERTEXAI", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+    project = (
+        os.getenv("GOOGLE_CLOUD_PROJECT", "").strip()
+        or os.getenv("GCP_PROJECT_ID", "").strip()
+    )
+    return use_vertex and bool(project)
+
+
 def describe_secret_source(secret_name: str = "GOOGLE_API_KEY") -> Dict[str, Any]:
     """Return safe diagnostic metadata for the configured secret backend."""
     return _DEFAULT_LOADER.describe_source(secret_name)

@@ -17,6 +17,7 @@ from google.genai import types
 
 import northstar_agent.agent as adk_entry
 from northstar_agent.agents.action_ui_agent import build_action_ui_agent
+from northstar_agent.config.models import FAST_MODEL, PLANNING_MODEL
 from northstar_agent.agents.coordinator import (
     CONSTITUTION_SYSTEM_INSTRUCTION,
     DEFAULT_APP_NAME,
@@ -56,7 +57,7 @@ def test_multi_agent_hierarchy_models_and_tool_separation() -> None:
     coordinator = build_root_coordinator()
     assert isinstance(coordinator, LlmAgent)
     assert coordinator.name == "RootCoordinator"
-    assert coordinator.model == "gemini-2.5-flash"
+    assert coordinator.model == FAST_MODEL
     assert _tool_names(coordinator) == []
 
     sub_by_name = {agent.name: agent for agent in coordinator.sub_agents}
@@ -65,7 +66,7 @@ def test_multi_agent_hierarchy_models_and_tool_separation() -> None:
     # LookupAgent: Flash + 2 read-only tools
     lookup = sub_by_name["LookupAgent"]
     assert isinstance(lookup, LlmAgent)
-    assert lookup.model == "gemini-2.5-flash"
+    assert lookup.model == FAST_MODEL
     assert _tool_names(lookup) == [
         "lookup_order_and_customer",
         "get_store_inventory_status",
@@ -81,12 +82,12 @@ def test_multi_agent_hierarchy_models_and_tool_separation() -> None:
 
     drafter, critic = planner.sub_agents
     assert isinstance(drafter, LlmAgent)
-    assert drafter.model == "gemini-2.5-pro"
+    assert drafter.model == PLANNING_MODEL
     assert drafter.output_key == "draft_action_plan"
     assert _tool_names(drafter) == ["draft_retail_action_plan"]
 
     assert isinstance(critic, LlmAgent)
-    assert critic.model == "gemini-2.5-pro"
+    assert critic.model == PLANNING_MODEL
     assert critic.output_key == "policy_critique"
     assert _tool_names(critic) == []
     assert "{draft_action_plan?}" in str(critic.instruction)
@@ -94,7 +95,7 @@ def test_multi_agent_hierarchy_models_and_tool_separation() -> None:
     # ActionAndUiAgent: Flash + execute_approved_retail_action
     action_ui = sub_by_name["ActionAndUiAgent"]
     assert isinstance(action_ui, LlmAgent)
-    assert action_ui.model == "gemini-2.5-flash"
+    assert action_ui.model == FAST_MODEL
     assert "execute_approved_retail_action" in _tool_names(action_ui)
 
 
@@ -297,8 +298,8 @@ def test_fastapi_end_to_end_smoke_flow(
         health = health_resp.json()
         assert health["status"] == "ok"
         assert health["service"] == "northstar-retail-agent"
-        assert health["models"]["fast_model"] == "gemini-2.5-flash"
-        assert health["models"]["planning_model"] == "gemini-2.5-pro"
+        assert health["models"]["fast_model"] == FAST_MODEL
+        assert health["models"]["planning_model"] == PLANNING_MODEL
         assert "backend" in health["secret_backend"]
 
         # 2. Order lookup via /api/chat (includes synthetic email to verify memory scrubbing)
@@ -520,3 +521,71 @@ def test_fastapi_end_to_end_smoke_flow(
             "hitl.reject",
         ):
             assert expected_span in span_names, f"Missing expected OTel span '{expected_span}'"
+
+
+def test_web_ui_and_declarative_a2ui_surface_payloads(tmp_path: Path) -> None:
+    """GET / serves the generic A2UI Web UI and backend surfaces include full A2UI envelopes."""
+    ops_db = tmp_path / "ui_ops.db"
+    session_db = tmp_path / "ui_sessions.db"
+
+    fastapi_app = create_app(db_path=ops_db, session_db_path=session_db)
+    with TestClient(fastapi_app) as client:
+        ui_resp = client.get("/")
+        assert ui_resp.status_code == 200
+        assert "text/html" in ui_resp.headers["content-type"]
+        assert "renderA2uiSurface" in ui_resp.text
+        assert "Northstar Retail Ops" in ui_resp.text
+
+        # Lookup Summary Card emits declarative A2UI envelope (DataTable + quick actions)
+        order_resp = client.post(
+            "/api/chat",
+            json={
+                "session_id": "ui-test-1",
+                "user_id": "ops-ui",
+                "message": "Look up order NS-ORD-5001",
+                "mode": "offline",
+            },
+        )
+        assert order_resp.status_code == 200
+        order_surface = order_resp.json()["surfaces"][0]
+        order_a2ui = order_surface["a2ui"]
+        assert order_a2ui["beginRendering"]["root"] == "root"
+        order_comp_types = {
+            next(iter(c["component"].keys())) for c in order_a2ui["surfaceUpdate"]["components"]
+        }
+        assert {"Card", "DataTable", "Button"}.issubset(order_comp_types)
+        assert order_a2ui["dataModelUpdate"]["data"]["orders"][0]["order_id"] == "NS-ORD-5001"
+
+        # HITL Approval Card emits declarative A2UI envelope on both /api/chat and /api/approvals
+        refund_resp = client.post(
+            "/api/chat",
+            json={
+                "session_id": "ui-test-1",
+                "user_id": "ops-ui",
+                "message": "Refund order NS-ORD-5001 for faulty zipper",
+                "mode": "offline",
+            },
+        )
+        assert refund_resp.status_code == 200
+        hitl_surface = refund_resp.json()["surfaces"][0]
+        token = hitl_surface["approval_token"]
+        hitl_a2ui = hitl_surface["a2ui"]
+        hitl_comp_types = {
+            next(iter(c["component"].keys())) for c in hitl_a2ui["surfaceUpdate"]["components"]
+        }
+        assert {"Card", "KeyValueList", "TextField", "Button"}.issubset(hitl_comp_types)
+        assert hitl_a2ui["dataModelUpdate"]["data"]["approval_token"] == token
+
+        approvals_resp = client.get("/api/approvals")
+        assert approvals_resp.status_code == 200
+        approvals_body = approvals_resp.json()
+        assert len(approvals_body["surfaces"]) == 1
+        assert approvals_body["surfaces"][0]["a2ui"]["surfaceId"] == f"hitl-approval-{token}"
+
+        approve_resp = client.post(
+            f"/api/approvals/{token}/approve",
+            json={"reviewer_note": "Approved from A2UI card"},
+        )
+        assert approve_resp.status_code == 200
+        assert approve_resp.json()["surface"]["surface_type"] == "action_executed_card"
+        assert "a2ui" in approve_resp.json()["surface"]

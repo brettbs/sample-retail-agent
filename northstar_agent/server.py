@@ -15,8 +15,9 @@ from typing import Any, AsyncGenerator, Callable, Dict, List, Optional, Tuple, U
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from google.adk.models.llm_response import LlmResponse
+from google.genai import errors as genai_errors
 from google.genai import types
 from opentelemetry.trace import Status, StatusCode
 from pydantic import BaseModel, Field
@@ -31,7 +32,11 @@ from northstar_agent.agents.coordinator import (
     run_agent_turn,
 )
 from northstar_agent.config.models import get_model_config
-from northstar_agent.config.secrets import describe_secret_source, get_google_api_key
+from northstar_agent.config.secrets import (
+    describe_secret_source,
+    get_google_api_key,
+    is_vertex_ai_configured,
+)
 from northstar_agent.data.seed_db import get_db_path, seed_database
 from northstar_agent.guardrails.callbacks import (
     after_model_callback,
@@ -768,8 +773,12 @@ def create_app(
         resolved_session_id = (session_id or "").strip() or f"sess-{uuid.uuid4().hex[:10]}"
         requested_mode = (mode or os.getenv("NORTHSTAR_EXECUTION_MODE", "")).strip().lower()
         api_key = get_google_api_key(required=False)
+        vertex_enabled = is_vertex_ai_configured()
+        has_live_auth = bool(api_key) or vertex_enabled
 
-        use_offline = requested_mode == "offline" or (requested_mode != "live" and not api_key)
+        use_offline = requested_mode == "offline" or (
+            requested_mode != "live" and not has_live_auth
+        )
         if use_offline:
             return await _run_offline_turn(
                 message=message,
@@ -779,26 +788,45 @@ def create_app(
                 memory_consolidator=memory_consolidator,
             )
 
-        if not api_key:
+        if not has_live_auth:
             raise HTTPException(
                 status_code=503,
                 detail=(
-                    "Live mode requested but GOOGLE_API_KEY is not configured. "
-                    "Configure Secret Manager / .env or use mode='offline'."
+                    "Live mode requested but neither GOOGLE_API_KEY nor Vertex AI "
+                    "(GOOGLE_GENAI_USE_VERTEXAI=TRUE + GOOGLE_CLOUD_PROJECT) is configured. "
+                    "Configure credentials or use mode='offline'."
                 ),
             )
 
-        result = await run_agent_turn(
-            runner,
-            session_service,
-            memory_consolidator,
-            user_id=user_id,
-            session_id=resolved_session_id,
-            message=message,
-            app_name=DEFAULT_APP_NAME,
-        )
+        try:
+            result = await run_agent_turn(
+                runner,
+                session_service,
+                memory_consolidator,
+                user_id=user_id,
+                session_id=resolved_session_id,
+                message=message,
+                app_name=DEFAULT_APP_NAME,
+            )
+        except genai_errors.APIError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    f"Upstream Gemini API error ({exc.code} {exc.status}): "
+                    f"{exc.message or str(exc)}"
+                ),
+            ) from exc
         result["execution_mode"] = "adk_live"
         return result
+
+    ui_index_path = Path(__file__).resolve().parent / "ui" / "index.html"
+
+    @fastapi_app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    async def serve_ui() -> HTMLResponse:
+        """Serve the lightweight A2UI-driven Northstar Retail Ops web interface."""
+        if not ui_index_path.is_file():
+            raise HTTPException(status_code=404, detail="Web UI asset not found.")
+        return HTMLResponse(content=ui_index_path.read_text(encoding="utf-8"))
 
     @fastapi_app.get("/healthz")
     async def healthz() -> Dict[str, Any]:
@@ -808,6 +836,15 @@ def create_app(
             "service": "northstar-retail-agent",
             "models": get_model_config(),
             "secret_backend": describe_secret_source(),
+            "vertex_ai": {
+                "enabled": is_vertex_ai_configured(),
+                "project": (
+                    os.getenv("GOOGLE_CLOUD_PROJECT", "").strip()
+                    or os.getenv("GCP_PROJECT_ID", "").strip()
+                    or None
+                ),
+                "location": os.getenv("GOOGLE_CLOUD_LOCATION", "").strip() or None,
+            },
         }
 
     @fastapi_app.post("/api/chat", response_model=ChatResponse)
@@ -881,7 +918,23 @@ def create_app(
             status=status_filter,
             db_path=str(resolved_db),
         )
-        return {"approvals": approvals, "count": len(approvals)}
+        surfaces = [
+            build_a2ui_approval_surface(
+                {
+                    "approval_token": item.get("approval_token"),
+                    "action_type": item.get("action_type"),
+                    "target_id": item.get("target_id"),
+                    "amount_usd": item.get("amount_usd"),
+                    "quantity": item.get("quantity"),
+                    "action_summary": item.get("action_summary"),
+                    "message": item.get("reason") or item.get("action_summary") or "",
+                    "requires_hitl": True,
+                }
+            )
+            for item in approvals
+            if item.get("status") == "pending"
+        ]
+        return {"approvals": approvals, "count": len(approvals), "surfaces": surfaces}
 
     @fastapi_app.post("/api/approvals/{approval_token}/approve")
     async def approve_action_endpoint(
@@ -920,6 +973,13 @@ def create_app(
                     ),
                     fact_type="hitl_decision",
                 )
+            if result.get("status") == "executed":
+                result["surface"] = build_a2ui_status_surface(
+                    "action_executed_card",
+                    f"Approved & Executed: {result.get('target_id', approval_token)}",
+                    dict(result),
+                    surface_id=f"executed-{approval_token}",
+                )
             return result
 
     @fastapi_app.post("/api/approvals/{approval_token}/reject")
@@ -957,6 +1017,19 @@ def create_app(
                         f"HITL Rejected {approval_token}: {result.get('action_summary', '')}"
                     ),
                     fact_type="hitl_decision",
+                )
+            if result.get("status") == "rejected":
+                result["surface"] = build_a2ui_status_surface(
+                    "action_rejected_card",
+                    f"Action Rejected: {result.get('target_id', approval_token)}",
+                    {
+                        "approval_token": approval_token,
+                        "action_type": result.get("action_type"),
+                        "target_id": result.get("target_id"),
+                        "status": "rejected",
+                        "message": result.get("message"),
+                    },
+                    surface_id=f"rejected-{approval_token}",
                 )
             return result
 

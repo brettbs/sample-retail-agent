@@ -18,6 +18,7 @@ from northstar_agent.config.secrets import (
     describe_secret_source,
     get_google_api_key,
     get_secret,
+    is_vertex_ai_configured,
 )
 
 __all__ = [
@@ -34,4 +35,5 @@ __all__ = [
     "describe_secret_source",
     "get_google_api_key",
     "get_secret",
+    "is_vertex_ai_configured",
 ]

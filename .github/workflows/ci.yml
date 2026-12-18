@@ -91,7 +91,22 @@ jobs:
                   sys.stderr.write(f"  - {hit}\n")
               sys.exit(1)
 
-          sys.stdout.write("Passed: zero print() calls in northstar_agent/ and zero leaked secrets.\n")
+          # 4. Enforce public PyPI-only URLs in uv.lock (no private/internal proxy registries)
+          lock_path = pathlib.Path("uv.lock")
+          if lock_path.is_file():
+              allowed_url_re = re.compile(r"^https://(?:pypi\.org|files\.pythonhosted\.org)/")
+              bad_lock_urls = [
+                  url
+                  for url in re.findall(r"https?://[^\s\"']+", lock_path.read_text(encoding="utf-8"))
+                  if not allowed_url_re.match(url)
+              ]
+              if bad_lock_urls:
+                  sys.stderr.write("Non-public package registry URLs found in uv.lock:\n")
+                  for bad_url in bad_lock_urls[:10]:
+                      sys.stderr.write(f"  - {bad_url}\n")
+                  sys.exit(1)
+
+          sys.stdout.write("Passed: zero print() calls, zero leaked secrets, and public-PyPI uv.lock.\n")
           PY
 
       - name: Seed synthetic SQLite database

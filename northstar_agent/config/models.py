@@ -12,8 +12,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Dict
 
-FAST_MODEL: str = os.getenv("NORTHSTAR_FAST_MODEL", "gemini-2.5-flash")
-PLANNING_MODEL: str = os.getenv("NORTHSTAR_PLANNING_MODEL", "gemini-2.5-pro")
+FAST_MODEL: str = os.getenv("NORTHSTAR_FAST_MODEL", "gemini-3-flash-preview")
+PLANNING_MODEL: str = os.getenv("NORTHSTAR_PLANNING_MODEL", "gemini-3.1-pro-preview")
 
 
 class ModelTier(str, Enum):
@@ -84,7 +84,8 @@ def select_model_for_task(task: TaskCategory) -> str:
         task: The logical agent task category being executed.
 
     Returns:
-        Gemini model identifier string (e.g. ``gemini-2.5-flash`` or ``gemini-2.5-pro``).
+        Gemini model identifier string (e.g. ``gemini-3-flash-preview`` or
+        ``gemini-3.1-pro-preview``).
     """
     route = MODEL_ROUTING_POLICY[task]
     if route.tier == ModelTier.PLANNING:

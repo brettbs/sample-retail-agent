@@ -15,6 +15,7 @@ from opentelemetry.trace import Status, StatusCode
 
 from northstar_agent.agents.action_ui_agent import (
     build_a2ui_approval_surface,
+    build_a2ui_status_surface,
     build_action_ui_agent,
 )
 from northstar_agent.agents.lookup_agent import build_lookup_agent
@@ -262,6 +263,7 @@ async def run_agent_turn(
                     maybe_pending = _extract_pending_approval_from_event(event)
                     if maybe_pending is not None:
                         pending_approval = maybe_pending
+                    surfaces.extend(_extract_lookup_surfaces_from_event(event))
 
                     text = _extract_event_text(event)
                     if text:
@@ -317,6 +319,72 @@ async def run_agent_turn(
             "trace_id": trace_id,
             "events_count": events_count,
         }
+
+
+def _extract_lookup_surfaces_from_event(event: Any) -> List[Dict[str, Any]]:
+    """Build A2UI Lookup Summary surfaces from ADK tool function responses."""
+    content = getattr(event, "content", None)
+    if content is None:
+        return []
+    extracted: List[Dict[str, Any]] = []
+    for part in getattr(content, "parts", None) or []:
+        func_resp = getattr(part, "function_response", None)
+        if func_resp is None:
+            continue
+        tool_name = str(getattr(func_resp, "name", "") or "")
+        response_data = getattr(func_resp, "response", None)
+        if isinstance(response_data, str):
+            try:
+                response_data = json.loads(response_data)
+            except ValueError:
+                continue
+        if not isinstance(response_data, dict) or response_data.get("status") != "ok":
+            continue
+        if tool_name == "lookup_order_and_customer" and response_data.get("orders"):
+            orders = response_data["orders"]
+            safe_orders = [
+                {
+                    "order_id": o.get("order_id"),
+                    "customer_id": o.get("customer_id"),
+                    "customer_name": o.get("customer_name"),
+                    "store_id": o.get("store_id"),
+                    "sku_id": o.get("sku_id"),
+                    "sku_name": o.get("sku_name"),
+                    "quantity": o.get("quantity"),
+                    "total_amount": o.get("total_amount"),
+                    "status": o.get("status"),
+                    "order_date": o.get("order_date"),
+                    "return_window_days": o.get("return_window_days"),
+                }
+                for o in orders
+            ]
+            first_id = safe_orders[0].get("order_id") or "lookup"
+            extracted.append(
+                build_a2ui_status_surface(
+                    "order_status_card",
+                    f"Order Summary ({first_id})",
+                    {"match_count": len(safe_orders), "orders": safe_orders},
+                    surface_id=f"order-{first_id}",
+                )
+            )
+        elif tool_name == "get_store_inventory_status" and response_data.get("items"):
+            items = response_data["items"]
+            store_ids = {i.get("store_id") for i in items}
+            store_label = items[0].get("store_id") if len(store_ids) == 1 else "All Stores"
+            extracted.append(
+                build_a2ui_status_surface(
+                    "inventory_status_card",
+                    f"Store Inventory ({store_label})",
+                    {
+                        "total_skus": response_data.get("total_skus", len(items)),
+                        "low_stock_count": response_data.get("low_stock_count", 0),
+                        "critical_stock_count": response_data.get("critical_stock_count", 0),
+                        "items": items,
+                    },
+                    surface_id=f"inventory-{store_label}",
+                )
+            )
+    return extracted
 
 
 root_agent: LlmAgent = build_root_coordinator()

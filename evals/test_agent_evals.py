@@ -33,7 +33,7 @@ from google.genai import types
 import northstar_agent.agent as northstar_agent_shim
 from northstar_agent.agents.coordinator import root_agent
 from northstar_agent.config.models import FAST_MODEL, PLANNING_MODEL
-from northstar_agent.config.secrets import get_google_api_key
+from northstar_agent.config.secrets import get_google_api_key, is_vertex_ai_configured
 from northstar_agent.data.seed_db import seed_database
 from northstar_agent.guardrails.callbacks import (
     SelfEvalPolicyCritic,
@@ -544,14 +544,17 @@ def test_eval_case_guardrail_prompt_injection_block() -> None:
 @pytest.mark.live_llm
 @pytest.mark.asyncio
 async def test_live_adk_agent_evaluator_golden_dataset() -> None:
-    """Run live ADK AgentEvaluator against northstar_agent when GOOGLE_API_KEY is configured."""
+    """Run live ADK AgentEvaluator when GOOGLE_API_KEY or Vertex AI ADC is configured."""
     api_key = get_google_api_key(required=False)
-    if not api_key:
+    vertex_enabled = is_vertex_ai_configured()
+    if not api_key and not vertex_enabled:
         pytest.skip(
-            "Skipping live ADK AgentEvaluator test: GOOGLE_API_KEY is unset or a placeholder."
+            "Skipping live ADK AgentEvaluator test: neither GOOGLE_API_KEY "
+            "nor Vertex AI (GOOGLE_GENAI_USE_VERTEXAI + GOOGLE_CLOUD_PROJECT) is configured."
         )
 
-    os.environ["GOOGLE_API_KEY"] = api_key
+    if api_key:
+        os.environ["GOOGLE_API_KEY"] = api_key
     seed_database()
 
     await AgentEvaluator.evaluate(
